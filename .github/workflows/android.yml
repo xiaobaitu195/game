@@ -18,8 +18,8 @@ jobs:
       - name: Cache Library
         uses: actions/cache@v4
         with:
-          path: Library
-          key: Library-Android-${{ hashFiles('Packages/manifest.json') }}
+          path: Qingming/Library
+          key: Library-Android-${{ hashFiles('Qingming/Packages/manifest.json') }}
           restore-keys: |
             Library-Android-
             Library-
@@ -31,6 +31,7 @@ jobs:
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         with:
+          projectPath: Qingming
           unityVersion: 6000.0.32f1
           targetPlatform: Android
           androidAppBundle: false
@@ -41,5 +42,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Qingming-APK
-          path: build/**/*.apk
+          path: Qingming/build/**/*.apk
           if-no-files-found: error

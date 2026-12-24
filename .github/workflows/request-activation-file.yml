@@ -1,6 +1,6 @@
 name: Request Unity Activation File
 
-# 只跑一次：生成 .alf 激活文件，拿到手后去 Unity 官网换回 .ulf，存进 UNITY_LICENSE secret
+# 只跑一次：生成 .alf 激活文件，拿到后去 Unity 官网换回 .ulf，存进 UNITY_LICENSE secret
 on:
   workflow_dispatch:
 
