@@ -1,0 +1,16 @@
+{
+  "name": "青冥 · P1-A 视觉基线",
+  "short_name": "青冥",
+  "description": "云海之上，千年仙门的青石长阶",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#EFE9DC",
+  "theme_color": "#EFE9DC",
+  "lang": "zh-CN",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}
