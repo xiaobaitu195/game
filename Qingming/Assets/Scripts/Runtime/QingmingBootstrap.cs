@@ -11,11 +11,11 @@ namespace Qingming
     /// </summary>
     public sealed class QingmingBootstrap : MonoBehaviour
     {
-        public const int StepCount = 36;
+        public const int StepCount = 96;
         public const int StepsAcross = 3;
         public const float StepWidth = 1.8f;
         public const float StepHeight = 0.28f;
-        public const float StepDepth = 0.32f;
+        public const float StepDepth = 0.55f;
         public const float StairStartZ = -5.76f;
         public const float StairTopY = 12f;
         public const float FogStart = 120f;
@@ -163,7 +163,8 @@ namespace Qingming
             }
             else
             {
-                pathHeight = 1.86f - (z - (StairStartZ + StepCount * StepDepth)) * 0.32f;
+                pathHeight = (StairTopY - (StepCount - 1) * StepHeight - 0.34f)
+                    - (z - (StairStartZ + StepCount * StepDepth)) * 0.32f;
             }
 
             if (z < StairStartZ && z > -11.2f && absX < 4f)
@@ -175,7 +176,9 @@ namespace Qingming
             float broadNoise = Mathf.PerlinNoise(x * 0.035f + 12.7f, z * 0.035f + 31.2f);
             float smallNoise = Mathf.PerlinNoise(x * 0.11f + 4.1f, z * 0.11f + 8.3f);
             float ridge = side * (3f + broadNoise * 5f + smallNoise * 1.5f);
-            return pathHeight - 0.45f + ridge;
+            // 台阶走廊下压，避免地形格插值盖住青石阶
+            float corridor = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(2.9f, 4.6f, absX));
+            return pathHeight - 0.45f + ridge - corridor * 2.2f;
         }
 
         private Color TerrainColor(Vector3 a, Vector3 b, Vector3 c)
@@ -231,8 +234,10 @@ namespace Qingming
                 }
             }
 
-            CreateMeshObject("StoneSteps_108Units", steps.Build("StoneSteps_3456Tris"), material, GeneratedRoot.transform);
-            CreateMeshObject("StoneCurbs_72Units", curbs.Build("StoneCurbs_2304Tris"), material, GeneratedRoot.transform);
+            CreateMeshObject($"StoneSteps_{StepCount * StepsAcross}Units",
+                steps.Build($"StoneSteps_{StepCount * StepsAcross * 32}Tris"), material, GeneratedRoot.transform);
+            CreateMeshObject($"StoneCurbs_{StepCount * 2}Units",
+                curbs.Build($"StoneCurbs_{StepCount * 2 * 32}Tris"), material, GeneratedRoot.transform);
 
             // 平台收窄到与长阶同宽，避免前沿遮住台阶
             MeshBuilder landing = new MeshBuilder();

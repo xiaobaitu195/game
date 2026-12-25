@@ -1,4 +1,4 @@
-const CACHE = "qingming-p1b-v1";
+const CACHE = "qingming-p1c-v1";
 const ASSETS = ["./", "./index.html", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (e) => {

@@ -10,7 +10,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="青冥">
-<title>青冥 · P1-B 可行走切片</title>
+<title>青冥 · P1-C 千年长阶</title>
 <style>
   html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #EFE9DC;
     font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
@@ -37,7 +37,7 @@
 <body>
 <canvas id="c"></canvas>
 <div id="hud" class="panel">
-  <h1>青冥 · P1-B 可行走</h1>
+  <h1>青冥 · P1-C 千年长阶</h1>
   <div class="sub">云海之上 / 千年仙门青石长阶</div>
   <div class="stat" id="stat">—</div>
   <div class="warn">网页近似复刻，非 Unity 引擎渲染<br>仅供美术方向判断，不可替代真机验收</div>
@@ -58,8 +58,8 @@
    与 Unity 工程 QingmingBootstrap.cs 保持同一套参数
    ============================================================ */
 const CFG = {
-  stepCount: 36, stepsAcross: 3,
-  stepWidth: 1.8, stepHeight: 0.28, stepDepth: 0.32,
+  stepCount: 96, stepsAcross: 3,
+  stepWidth: 1.8, stepHeight: 0.28, stepDepth: 0.55,
   stairStartZ: -5.76, stairTopY: 12.0,
   fogStart: 120, fogEnd: 900,
   camPos: [0, 14.5, -10.5], camLook: [0, 11, 30], fovY: 50, near: 0.5, far: 4000,
@@ -71,9 +71,9 @@ const CFG = {
   cloudHeights: [0.15, 0.47, 0.79],
   cloudOffset: 130,
   // P1-B：可操作参数
-  playerStart: [0, 12.0, -8.0],   // Unity 坐标，出生平台顶面
+  playerStart: [0, 12.0, -5.5],   // Unity 坐标，长阶首级，背后为出生平台
   walkSpeed: 3.4, runSpeed: 6.2,
-  camDist: 7.0, camPitch: 0.42, camMinPitch: -0.10, camMaxPitch: 1.05,
+  camDist: 8.0, camPitch: 0.52, camMinPitch: -0.10, camMaxPitch: 1.05,
   eyeHeight: 1.70, lookHeight: 1.65,
   footSnap: 14, walkLimit: 58
 };
@@ -375,14 +375,17 @@ function terrainHeight(x, z) {
     const step = clamp(Math.floor((z - CFG.stairStartZ) / CFG.stepDepth), 0, CFG.stepCount - 1);
     pathHeight = CFG.stairTopY - step * CFG.stepHeight - 0.34;
   } else {
-    pathHeight = 1.86 - (z - ST) * 0.32;
+    const stairFoot = CFG.stairTopY - (CFG.stepCount - 1) * CFG.stepHeight - 0.34;
+    pathHeight = stairFoot - (z - ST) * 0.32;
   }
   if (z < CFG.stairStartZ && z > -11.2 && ax < 4) pathHeight = 11.65;
   const side = smoothstep(5, 30, ax);
   const broad = perlin(x * 0.035 + 12.7, z * 0.035 + 31.2);
   const small = perlin(x * 0.11 + 4.1, z * 0.11 + 8.3);
   const ridge = side * (3 + broad * 5 + small * 1.5);
-  return pathHeight - 0.45 + ridge;
+  // 台阶走廊下压：3m 地形格的线性插值会盖住 0.55m 级深的青石阶，必须让出路基
+  const corridor = 1 - smoothstep(2.9, 4.6, ax);
+  return pathHeight - 0.45 + ridge - corridor * 2.2;
 }
 
 function terrainColor(a, b, c) {
@@ -470,9 +473,14 @@ function buildStairs() {
     for (let xi = 0; xi < CFG.stepsAcross; xi++) {
       const x = (xi - 1) * CFG.stepWidth;
       const tint = 0.94 + 0.025 * ((i + xi) % 4);
-      buildBox(md, x, topY - CFG.stepHeight / 2, z,
-        CFG.stepWidth - 0.018, CFG.stepHeight, CFG.stepDepth - 0.008,
+      const w = CFG.stepWidth - 0.018, d = CFG.stepDepth - 0.008;
+      buildBox(md, x, topY - CFG.stepHeight / 2, z, w, CFG.stepHeight, d,
         shade(C.stoneBlue, tint));
+      // 沿口暗线：下行时立面背对相机，靠前缘阴影条读出阶梯
+      const x0 = x - w / 2, x1 = x + w / 2;
+      const ez = z + d / 2, ey = topY + 0.003;
+      md.face([x0, ey, ez - 0.07], [x0, ey, ez], [x1, ey, ez], [x1, ey, ez - 0.07],
+        shade(C.stoneBlue, 0.40), [0, 1, 0]);
     }
     for (let s = -1; s <= 1; s += 2) {
       buildBox(md, s * 3, topY + 0.12, z, 0.28, 0.42, CFG.stepDepth - 0.008,
@@ -939,8 +947,9 @@ function render(now) {
   if (fpsAccum > 500) {
     fps = Math.round(1000 * frames / fpsAccum);
     frames = 0; fpsAccum = 0;
+    const tris = Math.round((terrainMesh.count + stairMesh.count + playerMesh.count) / 3);
     document.getElementById("stat").textContent =
-      `6,866 tris · 远山 4 层 · 雾 120–900m · ${fps} fps`;
+      `${tris.toLocaleString()} tris · 长阶 ${CFG.stepCount} 级 · 远山 4 层 · ${fps} fps`;
   }
 
   requestAnimationFrame(render);
