@@ -10,7 +10,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="青冥">
-<title>青冥 · P1-A 视觉基线预览</title>
+<title>青冥 · P1-B 可行走切片</title>
 <style>
   html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #EFE9DC;
     font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
@@ -37,7 +37,7 @@
 <body>
 <canvas id="c"></canvas>
 <div id="hud" class="panel">
-  <h1>青冥 · P1-A 视觉基线</h1>
+  <h1>青冥 · P1-B 可行走</h1>
   <div class="sub">云海之上 / 千年仙门青石长阶</div>
   <div class="stat" id="stat">—</div>
   <div class="warn">网页近似复刻，非 Unity 引擎渲染<br>仅供美术方向判断，不可替代真机验收</div>
@@ -49,7 +49,7 @@
   <button data-layer="2">3层</button>
   <button data-layer="3">4层</button>
 </div>
-<div id="tip" class="panel">拖动屏幕环视</div>
+<div id="tip" class="panel">左半屏摇杆行走 · 右半屏拖动环视</div>
 <div id="err" class="panel"></div>
 <script>
 "use strict";
@@ -69,7 +69,13 @@ const CFG = {
   cloudSizes: [420, 660, 900],
   cloudOpacity: [0.15, 0.10, 0.07],
   cloudHeights: [0.15, 0.47, 0.79],
-  cloudOffset: 130
+  cloudOffset: 130,
+  // P1-B：可操作参数
+  playerStart: [0, 12.0, -8.0],   // Unity 坐标，出生平台顶面
+  walkSpeed: 3.4, runSpeed: 6.2,
+  camDist: 7.0, camPitch: 0.42, camMinPitch: -0.10, camMaxPitch: 1.05,
+  eyeHeight: 1.70, lookHeight: 1.65,
+  footSnap: 14, walkLimit: 58
 };
 
 const C = {
@@ -492,6 +498,48 @@ function uploadSolid(md) {
   return { vbo, count: n };
 }
 
+/* ---------- 玩家剪影：6 个低模盒体，随朝向旋转，墨色 ---------- */
+const INK = [0.115, 0.135, 0.155];
+const PLAYER_PARTS = [
+  [0, 1.02, 0, 0.52, 0.78, 0.30],      // 躯干
+  [0, 1.58, 0, 0.30, 0.30, 0.28],      // 头
+  [-0.13, 0.31, 0, 0.16, 0.62, 0.18],  // 左腿
+  [0.13, 0.31, 0, 0.16, 0.62, 0.18],   // 右腿
+  [-0.34, 1.02, 0, 0.13, 0.62, 0.15],  // 左臂
+  [0.34, 1.02, 0, 0.13, 0.62, 0.15]    // 右臂
+];
+const playerBuf = gl.createBuffer();
+const playerMesh = { vbo: playerBuf, count: 0, px: 1e9, py: 0, pz: 0, yaw: 0 };
+
+function updatePlayerMesh(px, py, pz, yaw) {
+  if (Math.abs(px - playerMesh.px) < 0.004 && Math.abs(py - playerMesh.py) < 0.004 &&
+      Math.abs(pz - playerMesh.pz) < 0.004 && Math.abs(yaw - playerMesh.yaw) < 0.006) {
+    return;
+  }
+  playerMesh.px = px; playerMesh.py = py; playerMesh.pz = pz; playerMesh.yaw = yaw;
+
+  const md = new MeshData();
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  for (let i = 0; i < PLAYER_PARTS.length; i++) {
+    const p = PLAYER_PARTS[i];
+    const wx = px + p[0] * cy - p[2] * sy;
+    const wz = pz + p[0] * sy + p[2] * cy;
+    buildBox(md, wx, py + p[1], wz, p[3], p[4], p[5], INK);
+  }
+
+  const n = md.count;
+  const buf = new Float32Array(n * 9);
+  for (let i = 0; i < n; i++) {
+    const o = i * 9, s = i * 3;
+    buf[o] = md.v[s]; buf[o + 1] = md.v[s + 1]; buf[o + 2] = md.v[s + 2];
+    buf[o + 3] = md.n[s]; buf[o + 4] = md.n[s + 1]; buf[o + 5] = md.n[s + 2];
+    buf[o + 6] = md.c[s]; buf[o + 7] = md.c[s + 1]; buf[o + 8] = md.c[s + 2];
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, playerBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, buf, gl.DYNAMIC_DRAW);
+  playerMesh.count = n;
+}
+
 function uploadQuad(pos, uv, stride) {
   const buf = new Float32Array(pos.length + uv.length);
   let o = 0;
@@ -599,33 +647,91 @@ function lookAt(eye, center, up) {
   ]);
 }
 
-/* ---------- 相机状态 ---------- */
-const dir0 = (function () {
-  const d = sub(CFG.camLook, CFG.camPos);
-  const l = Math.hypot(d[0], d[1], d[2]);
-  return [d[0] / l, d[1] / l, d[2] / l];
-})();
-const baseYaw = Math.atan2(dir0[0], dir0[2]);
-const basePitch = Math.asin(clamp(dir0[1], -1, 1));
-let yaw = baseYaw, pitch = basePitch;
-let dragging = false, lastX = 0, lastY = 0, idleTimer = 0;
+/* ---------- 玩家与相机状态 ---------- */
+const player = {
+  x: CFG.playerStart[0], y: CFG.playerStart[1], z: CFG.playerStart[2],
+  yaw: 0
+};
+let camYaw = 0;
+let camPitch = CFG.camPitch;
+let dragging = false, lastX = 0, lastY = 0;
 
-function onDown(x, y) { dragging = true; lastX = x; lastY = y; hideTip(); }
-function onMove(x, y) {
-  if (!dragging) return;
-  const dx = x - lastX, dy = y - lastY;
-  lastX = x; lastY = y;
-  yaw = clamp(yaw + dx * 0.0032, baseYaw - 0.62, baseYaw + 0.62);
-  pitch = clamp(pitch - dy * 0.0026, basePitch - 0.30, basePitch + 0.30);
+/* 可行走表面：平台面 / 青石阶顶面 / 地形表面（统一 Unity 坐标） */
+function walkHeight(x, z) {
+  const ax = Math.abs(x);
+  if (z < CFG.stairStartZ && z > -11.2 && ax < 2.8) return CFG.stairTopY;
+  if (z <= ST && ax < 2.7) {
+    const step = clamp(Math.floor((z - CFG.stairStartZ) / CFG.stepDepth), 0, CFG.stepCount - 1);
+    return CFG.stairTopY - step * CFG.stepHeight;
+  }
+  return terrainHeight(x, z) + 0.45;
 }
-function onUp() { dragging = false; }
 
-canvas.addEventListener("mousedown", e => onDown(e.clientX, e.clientY));
-window.addEventListener("mousemove", e => onMove(e.clientX, e.clientY));
-window.addEventListener("mouseup", onUp);
-canvas.addEventListener("touchstart", e => { const t = e.touches[0]; onDown(t.clientX, t.clientY); }, { passive: true });
-canvas.addEventListener("touchmove", e => { const t = e.touches[0]; onMove(t.clientX, t.clientY); e.preventDefault(); }, { passive: false });
-canvas.addEventListener("touchend", onUp);
+/* ---------- 键盘 ---------- */
+const keys = Object.create(null);
+window.addEventListener("keydown", function (e) {
+  keys[e.code] = true;
+  if (e.code.indexOf("Arrow") === 0) e.preventDefault();
+  hideTip();
+}, { passive: false });
+window.addEventListener("keyup", function (e) { keys[e.code] = false; });
+
+/* ---------- 触摸：左半屏摇杆 / 右半屏环视 ---------- */
+let stickId = null, stickX = 0, stickY = 0, stickDX = 0, stickDY = 0;
+let lookId = null;
+
+canvas.addEventListener("touchstart", function (e) {
+  for (let i = 0; i < e.changedTouches.length; i++) {
+    const t = e.changedTouches[i];
+    if (t.clientX < window.innerWidth * 0.46 && stickId === null) {
+      stickId = t.identifier; stickX = t.clientX; stickY = t.clientY;
+      stickDX = 0; stickDY = 0;
+    } else if (lookId === null) {
+      lookId = t.identifier; lastX = t.clientX; lastY = t.clientY;
+    }
+  }
+  hideTip();
+  e.preventDefault();
+}, { passive: false });
+
+canvas.addEventListener("touchmove", function (e) {
+  for (let i = 0; i < e.changedTouches.length; i++) {
+    const t = e.changedTouches[i];
+    if (t.identifier === stickId) {
+      stickDX = clamp((t.clientX - stickX) / 58, -1, 1);
+      stickDY = clamp(-(t.clientY - stickY) / 58, -1, 1);
+    } else if (t.identifier === lookId) {
+      camYaw += (t.clientX - lastX) * 0.0042;
+      camPitch = clamp(camPitch - (t.clientY - lastY) * 0.0030, CFG.camMinPitch, CFG.camMaxPitch);
+      lastX = t.clientX; lastY = t.clientY;
+    }
+  }
+  e.preventDefault();
+}, { passive: false });
+
+canvas.addEventListener("touchend", function (e) {
+  for (let i = 0; i < e.changedTouches.length; i++) {
+    const t = e.changedTouches[i];
+    if (t.identifier === stickId) { stickId = null; stickDX = 0; stickDY = 0; }
+    if (t.identifier === lookId) { lookId = null; }
+  }
+}, { passive: true });
+
+canvas.addEventListener("touchcancel", function () {
+  stickId = null; lookId = null; stickDX = 0; stickDY = 0;
+}, { passive: true });
+
+/* ---------- 鼠标环视（桌面调试） ---------- */
+canvas.addEventListener("mousedown", function (e) {
+  dragging = true; lastX = e.clientX; lastY = e.clientY; hideTip();
+});
+window.addEventListener("mousemove", function (e) {
+  if (!dragging) return;
+  camYaw += (e.clientX - lastX) * 0.0042;
+  camPitch = clamp(camPitch - (e.clientY - lastY) * 0.0030, CFG.camMinPitch, CFG.camMaxPitch);
+  lastX = e.clientX; lastY = e.clientY;
+});
+window.addEventListener("mouseup", function () { dragging = false; });
 
 const tip = document.getElementById("tip");
 let tipHidden = false;
@@ -659,24 +765,66 @@ let frames = 0, fpsAccum = 0, fps = 0;
 
 function render(now) {
   const t = now * 0.001;
+  const dt = Math.min(0.05, (now - (render._prev || now)) / 1000);
+  render._prev = now;
   resize();
   const W = canvas.width, H = canvas.height;
 
-  /* 相机 */
-  const eye = [CFG.camPos[0], CFG.camPos[1], -CFG.camPos[2]];
-  const fwd = [
-    Math.sin(yaw) * Math.cos(pitch),
-    Math.sin(pitch),
-    -Math.cos(yaw) * Math.cos(pitch)
+  /* ---- 输入合成 → 玩家位移 ---- */
+  let ix = stickDX, iz = stickDY;
+  if (keys["KeyW"] || keys["ArrowUp"]) iz += 1;
+  if (keys["KeyS"] || keys["ArrowDown"]) iz -= 1;
+  if (keys["KeyA"] || keys["ArrowLeft"]) ix -= 1;
+  if (keys["KeyD"] || keys["ArrowRight"]) ix += 1;
+  const mag = Math.hypot(ix, iz);
+  if (mag > 1) { ix /= mag; iz /= mag; }
+
+  const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
+  const rx = Math.cos(camYaw), rz = -Math.sin(camYaw);
+  const mx = fx * iz + rx * ix;
+  const mz = fz * iz + rz * ix;
+  const spd = (keys["ShiftLeft"] || keys["ShiftRight"]) ? CFG.runSpeed : CFG.walkSpeed;
+
+  if (mag > 0.02) {
+    player.x = clamp(player.x + mx * spd * dt, -CFG.walkLimit, CFG.walkLimit);
+    player.z = clamp(player.z + mz * spd * dt, -CFG.walkLimit, CFG.walkLimit);
+    const target = Math.atan2(mx, mz);
+    let d = target - player.yaw;
+    while (d > Math.PI) d -= Math.PI * 2;
+    while (d < -Math.PI) d += Math.PI * 2;
+    player.yaw += d * Math.min(1, 12 * dt);
+  }
+
+  /* 贴地：平台 / 青石阶顶面 / 地形表面，平滑吸附 */
+  const groundY = walkHeight(player.x, player.z);
+  player.y += (groundY - player.y) * Math.min(1, CFG.footSnap * dt);
+
+  /* ---- 第三人称相机（Unity 坐标计算，输出转 GL） ---- */
+  const cp = Math.cos(camPitch), sp = Math.sin(camPitch);
+  const eyeU = [
+    player.x - fx * CFG.camDist * cp,
+    player.y + CFG.eyeHeight + CFG.camDist * sp,
+    player.z - fz * CFG.camDist * cp
   ];
+  const lookU = [player.x, player.y + CFG.lookHeight, player.z];
+  const minEyeY = walkHeight(eyeU[0], eyeU[2]) + 0.55;
+  if (eyeU[1] < minEyeY) eyeU[1] = minEyeY;
+
+  const eye = [eyeU[0], eyeU[1], -eyeU[2]];
+  const look = [lookU[0], lookU[1], -lookU[2]];
+
+  const fwd = (function () {
+    const d = sub(look, eye);
+    const l = Math.hypot(d[0], d[1], d[2]) || 1;
+    return [d[0] / l, d[1] / l, d[2] / l];
+  })();
   const right = (function () {
     const r = cross(fwd, [0, 1, 0]);
     const l = Math.hypot(r[0], r[1], r[2]) || 1;
     return [r[0] / l, r[1] / l, r[2] / l];
   })();
   const upCam = cross(right, fwd);
-  const center = [eye[0] + fwd[0], eye[1] + fwd[1], eye[2] + fwd[2]];
-  const view = lookAt(eye, center, [0, 1, 0]);
+  const view = lookAt(eye, look, [0, 1, 0]);
   const proj = perspective(CFG.fovY, W / H, CFG.near, CFG.far);
   const tanHalf = Math.tan(CFG.fovY * Math.PI / 360);
 
@@ -719,6 +867,13 @@ function render(now) {
   gl.drawArrays(gl.TRIANGLES, 0, terrainMesh.count);
   bindSolid(stairMesh);
   gl.drawArrays(gl.TRIANGLES, 0, stairMesh.count);
+
+  /* 玩家剪影 */
+  updatePlayerMesh(player.x, player.y, player.z, player.yaw);
+  if (playerMesh.count > 0) {
+    bindSolid(playerMesh);
+    gl.drawArrays(gl.TRIANGLES, 0, playerMesh.count);
+  }
 
   /* 3. 远山剪影（远 → 近） */
   gl.useProgram(mountainProg.p);
@@ -785,7 +940,7 @@ function render(now) {
     fps = Math.round(1000 * frames / fpsAccum);
     frames = 0; fpsAccum = 0;
     document.getElementById("stat").textContent =
-      `网页 6,794 tris · 远山 4 层 · 云海 3 层 · 雾 120–900m · ${fps} fps`;
+      `6,866 tris · 远山 4 层 · 雾 120–900m · ${fps} fps`;
   }
 
   requestAnimationFrame(render);
